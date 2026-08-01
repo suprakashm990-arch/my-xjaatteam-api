@@ -1,88 +1,115 @@
 const express = require('express');
+const axios = require('axios');
+const cors = require('cors');
+
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// আসল ব্যাকএন্ড বেস ইউআরএল
+const OFFICIAL_API_BASE = 'https://api.storymax.app';
+
+app.use(cors());
 app.use(express.json());
 
-// आपकी सभी मुख्य JSON फाइलें
-const subscriptionData = require('./subscription.json');
-const stateData = require('./state.json');
-const profileData = require('./profile.json');
-const detailsData = require('./details.json');
-const languageData = require('./languagees.json');
-const cwData = require('./cw.json');
-const expData = require('./experiment.json');
-const structData = require('./struct.json');
+// ১. কমন হেডার জেনারেটর (আসল অ্যাপের হেডারের সাথে ম্যাচ করে)
+const getOfficialHeaders = (req) => {
+    return {
+        'authorization': req.headers['authorization'] || '',
+        'deviceid': req.headers['deviceid'] || 'acac549b0ef02489',
+        'appversion': req.headers['appversion'] || '17',
+        'platform': '0',
+        'os': 'Android 16 (API 36)',
+        'ep_session_id': req.headers['ep_session_id'] || '',
+        'ts': Math.floor(Date.now() / 1000).toString(),
+        'network_type': 'CELLULAR',
+        'user-agent': 'ktor-client',
+        'accept': 'application/json',
+        'content-type': 'application/json'
+    };
+};
 
-// लिस्ट वाली फाइलें (11 फाइलों में से जो लिस्ट से जुड़ी हैं)
-const list10446 = require('./10446.json');
-const list10636 = require('./10636.json');
-const list10638 = require('./10638.json');
-
-// 1. Subscription API (Mod Data)
-app.get('/userservice/v1/profile/subscription', (req, res) => {
-    res.json(subscriptionData);
-});
-
-// 2. State API
-app.get('/userservice/v1/profile/subscription/state', (req, res) => {
-    res.json(stateData);
-});
-
-// 3. Profile API
-app.get('/userservice/v1/profile', (req, res) => {
-    res.json(profileData);
-});
-
-// 4. Details API
-app.get('/userservice/v1/details', (req, res) => {
-    res.json(detailsData);
-});
-
-// 5. Languages API
-app.get('/userservice/v1/languages', (req, res) => {
-    res.json(languageData);
-});
-
-// 6. CW API
-app.get('/userservice/v1/cw', (req, res) => {
-    res.json(cwData);
-});
-
-// 7. Experiment API
-app.get('/userservice/v1/experiment', (req, res) => {
-    res.json(expData);
-});
-
-// 8. Struct API
-app.get('/userservice/v1/struct', (req, res) => {
-    res.json(structData);
-});
-
-// 9. List APIs (Dynamic - आपकी 10446, 10636, 10638 या कोई भी लिस्ट फाइल यहाँ से चल जाएगी)
-app.get('/userservice/v1/list/:id', (req, res) => {
-    const listId = req.params.id;
-    
-    if (listId === '10446') {
-        res.json(list10446);
-    } else if (listId === '10636') {
-        res.json(list10636);
-    } else if (listId === '10638') {
-        res.json(list10638);
-    } else {
-        res.status(404).json({ code: 404, message: "List not found" });
+// ==========================================
+// 📌 ENDPOINT 1: Fetch Episode List
+// ==========================================
+app.get('/api/episode/list/:showId', async (req, res) => {
+    try {
+        const { showId } = req.params;
+        const response = await axios.get(`${OFFICIAL_API_BASE}/feedservice/v1/episode/list/${showId}`, {
+            headers: getOfficialHeaders(req)
+        });
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        console.error('Error fetching episode list:', error.message);
+        res.status(error.response?.status || 500).json({
+            success: false,
+            message: error.message,
+            data: error.response?.data || null
+        });
     }
 });
 
-// 10. Fix Security Key API
-app.get('/userservice/v1/key', (req, res) => {
-    res.json({
-        "code": 200,
-        "message": "Success",
-        "key": "xjaatteam_sks_secret_key"
-    });
+// ==========================================
+// 📌 ENDPOINT 2: Fetch Episode Stream Metadata
+// ==========================================
+app.get('/api/episode/metadata/:showId', async (req, res) => {
+    try {
+        const { showId } = req.params;
+        const { cursor, dir } = req.query;
+
+        let targetUrl = `${OFFICIAL_API_BASE}/feedservice/v1/episode/metadata/${showId}`;
+        
+        // পেজিনেশন প্যারামিটার থাকলে যোগ করবে
+        if (cursor && dir) {
+            targetUrl += `?cursor=${cursor}&dir=${dir}`;
+        }
+
+        const response = await axios.get(targetUrl, {
+            headers: getOfficialHeaders(req)
+        });
+        
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        console.error('Error fetching stream metadata:', error.message);
+        res.status(error.response?.status || 500).json({
+            success: false,
+            message: error.message,
+            data: error.response?.data || null
+        });
+    }
 });
 
+// ==========================================
+// 📌 ENDPOINT 3: Suggested Shows
+// ==========================================
+app.get('/api/suggested/shows', async (req, res) => {
+    try {
+        const { showId, shuffle } = req.query;
+        const targetUrl = `${OFFICIAL_API_BASE}/feedservice/v1/suggested/shows?showId=${showId}&shuffle=${shuffle || 'false'}`;
+
+        const response = await axios.get(targetUrl, {
+            headers: getOfficialHeaders(req)
+        });
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==========================================
+// 📌 ENDPOINT 4: Update Watched Progress (POST)
+// ==========================================
+app.post('/api/shows/watched', async (req, res) => {
+    try {
+        const response = await axios.post(`${OFFICIAL_API_BASE}/feedservice/v1/shows/watched`, req.body, {
+            headers: getOfficialHeaders(req)
+        });
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// সার্ভার স্টার্ট
 app.listen(PORT, () => {
-    console.log(`Server is running successfully on port ${PORT}`);
+    console.log(`🚀 Proxy Server successfully running on port ${PORT}`);
 });
